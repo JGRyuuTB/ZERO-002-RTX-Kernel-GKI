@@ -72,7 +72,7 @@ env:
 jobs:
   build:
     name: Build GKI 5.15.223
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
 
     steps:
