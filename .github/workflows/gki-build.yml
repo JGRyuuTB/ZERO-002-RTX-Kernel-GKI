@@ -196,7 +196,7 @@ jobs:
             KBUILD_BUILD_HOST="$KBUILD_BUILD_HOST" \
             KBUILD_BUILD_VERSION="$KBUILD_BUILD_VERSION" \
             KBUILD_BUILD_TIMESTAMP="$KBUILD_BUILD_TIMESTAMP" \
-            -j"$(nproc)" Image.gz Image.lz4 modules
+            -j2 Image.gz Image.lz4
 
           KERNEL_RELEASE="$(make O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- LOCALVERSION="$UNAME_SUFFIX" kernelrelease)"
           echo "kernel_release=$KERNEL_RELEASE" >> "$GITHUB_OUTPUT"
