@@ -153,7 +153,7 @@ jobs:
           cp out/arch/arm64/boot/Image.gz release/
           cp out/arch/arm64/boot/Image.lz4 release/
           cp out/.config release/kernel.config
-          cp out/System.map release/ 2>/dev/null || true
+          cp out/System.map release/
           {
             echo "Kernel: ZERO-002-RTX GKI"
             echo "Kernel release: $KERNEL_RELEASE"
@@ -163,7 +163,7 @@ jobs:
           } > release/build-info.txt
 
           PACKAGE="ZERO-002-RTX-GKI-$KERNEL_RELEASE.zip"
-          (cd release && zip -9 "../$PACKAGE" Image.gz Image.lz4 kernel.config build-info.txt System.map 2>/dev/null || zip -9 "../$PACKAGE" Image.gz Image.lz4 kernel.config build-info.txt)
+          (cd release && zip -9 "../$PACKAGE" Image.gz Image.lz4 kernel.config build-info.txt System.map)
           sha256sum "$PACKAGE" > "$PACKAGE.sha256"
           echo "package=$PACKAGE" >> "$GITHUB_OUTPUT"
 
