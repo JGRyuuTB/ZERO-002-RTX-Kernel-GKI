@@ -9,9 +9,9 @@ on:
         default: "-Android17-ゼロツー002-RTX"
         type: string
       build_number:
-        description: "Build number shown in uname -v"
+        description: "Build revision shown in uname -v (R1, R2, R3...)"
         required: true
-        default: "1"
+        default: "R1"
         type: string
       clang:
         description: "🧰 Clang toolchain"
@@ -115,8 +115,8 @@ jobs:
             echo "::error::uname_suffix must start with '-' and contain no spaces or '/'"
             exit 1
           fi
-          if [[ ! "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
-            echo "::error::build_number must be a positive integer"
+          if [[ ! "$BUILD_NUMBER" =~ ^R[1-9][0-9]*$ ]]; then
+            echo "::error::build_number must use the format R1, R2, R3..."
             exit 1
           fi
 
