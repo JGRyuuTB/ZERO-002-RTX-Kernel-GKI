@@ -13,6 +13,38 @@ on:
         required: true
         default: "1"
         type: string
+      clang:
+        description: "🧰 Clang toolchain"
+        type: choice
+        default: "aosp-14 (Clang 14.0.6 r450784d)"
+        options:
+          - "proton (Clang 13)"
+          - "neutron (latest git)"
+          - "llvm-23 (LLVM 23.1.x official)"
+          - "llvm-22 (LLVM 22.1.x official)"
+          - "android-23 (Android Clang 23.x)"
+          - "android-22 (Android Clang 22.x)"
+          - "aosp-latest (latest AOSP main-kernel)"
+          - "one4lots (latest)"
+          - "zyc (latest)"
+          - "aosp-12 (Clang 12.0.5 r416183b)"
+          - "aosp-14 (Clang 14.0.6 r450784d)"
+          - "custom"
+      clang_custom:
+        description: "Only for clang=custom: owner/repo[@branch_or_tag][#subfolder] or direct .tar archive URL"
+        required: false
+        default: ""
+        type: string
+      no_polly:
+        description: "Disable LLVM Polly"
+        required: true
+        default: true
+        type: boolean
+      extra_kcflags:
+        description: "Extra KCFLAGS (optional)"
+        required: false
+        default: ""
+        type: string
       patch_urls:
         description: "Optional patch URLs, one raw .patch URL per line (applied in order)"
         required: false
@@ -31,6 +63,12 @@ concurrency:
   group: zero002-gki-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  CLANG_CHOICE: ${{ inputs.clang || 'aosp-14' }}
+  CLANG_CUSTOM: ${{ inputs.clang_custom || '' }}
+  NO_POLLY: ${{ inputs.no_polly == false && 'false' || 'true' }}
+  EXTRA_KCFLAGS: ${{ inputs.extra_kcflags || '' }}
+
 jobs:
   build:
     name: Build GKI 5.15.223
@@ -47,9 +85,26 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ca-certificates clang-14 curl flex \
-            gcc-aarch64-linux-gnu git libelf-dev libssl-dev lld-14 llvm-14 \
-            make pahole python3 zip
+            bc bison build-essential ca-certificates ccache curl flex \
+            gcc-aarch64-linux-gnu git libelf-dev libssl-dev make pahole \
+            python3 python3-requests zip xz-utils zstd
+
+      - name: Download selected Clang toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash scripts/fetch-clang.sh 2>&1 | tee "$GITHUB_WORKSPACE/clang-download.log"
+          CLANG_VERSION="$("$HOME/clang/bin/clang" --version | sed -n '1p')"
+          LLD_VERSION="$("$HOME/clang/bin/ld.lld" --version | sed -n '1p')"
+          echo "CLANG_VERSION=$CLANG_VERSION" >> "$GITHUB_ENV"
+          echo "LLD_VERSION=$LLD_VERSION" >> "$GITHUB_ENV"
+          {
+            echo "### Clang toolchain"
+            echo "- Selected: `$CLANG_CHOICE`"
+            echo "- Clang: `$CLANG_VERSION`"
+            echo "- Linker: `$LLD_VERSION`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Validate build inputs
         env:
@@ -93,11 +148,13 @@ jobs:
         run: |
           set -euo pipefail
           export ARCH=arm64
-          export LLVM=-14
+          export PATH="$HOME/clang/bin:$PATH"
+          export LLVM=1
+          export LLVM_IAS=1
           OUT="$GITHUB_WORKSPACE/out"
           mkdir -p "$OUT"
 
-          make O="$OUT" ARCH=arm64 LLVM=-14 gki_defconfig
+          make O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- gki_defconfig
 
           if [[ -n "${CONFIG_OVERRIDES//[[:space:]]/}" ]]; then
             printf '%s\n' "$CONFIG_OVERRIDES" > "$RUNNER_TEMP/custom-gki.fragment"
@@ -109,8 +166,11 @@ jobs:
               "$OUT/.config" "$RUNNER_TEMP/custom-gki.fragment"
           fi
 
+          if [[ "$NO_POLLY" == "true" ]]; then
+            scripts/config --file "$OUT/.config" --disable LLVM_POLLY || true
+          fi
           scripts/config --file "$OUT/.config" --disable LOCALVERSION_AUTO
-          make O="$OUT" ARCH=arm64 LLVM=-14 olddefconfig
+          make O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
 
       - name: Compile kernel
         id: compile
@@ -120,14 +180,17 @@ jobs:
         run: |
           set -euo pipefail
           export ARCH=arm64
-          export LLVM=-14
+          export PATH="$HOME/clang/bin:$PATH"
+          export LLVM=1
+          export LLVM_IAS=1
           export KBUILD_BUILD_USER="ZeroTwo"
           export KBUILD_BUILD_HOST="GitHub-Actions"
           export KBUILD_BUILD_VERSION="$BUILD_NUMBER"
           export KBUILD_BUILD_TIMESTAMP="$(date -u '+%a %b %d %H:%M:%S UTC %Y')"
 
           OUT="$GITHUB_WORKSPACE/out"
-          make O="$OUT" ARCH=arm64 LLVM=-14 \
+          make O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
+            KCFLAGS="$EXTRA_KCFLAGS" \
             LOCALVERSION="$UNAME_SUFFIX" \
             KBUILD_BUILD_USER="$KBUILD_BUILD_USER" \
             KBUILD_BUILD_HOST="$KBUILD_BUILD_HOST" \
@@ -135,7 +198,7 @@ jobs:
             KBUILD_BUILD_TIMESTAMP="$KBUILD_BUILD_TIMESTAMP" \
             -j"$(nproc)" Image.gz Image.lz4 modules
 
-          KERNEL_RELEASE="$(make O="$OUT" ARCH=arm64 LLVM=-14 LOCALVERSION="$UNAME_SUFFIX" kernelrelease)"
+          KERNEL_RELEASE="$(make O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- LOCALVERSION="$UNAME_SUFFIX" kernelrelease)"
           echo "kernel_release=$KERNEL_RELEASE" >> "$GITHUB_OUTPUT"
           echo "build_timestamp=$KBUILD_BUILD_TIMESTAMP" >> "$GITHUB_OUTPUT"
           echo "Kernel release: $KERNEL_RELEASE"
@@ -158,6 +221,8 @@ jobs:
             echo "Kernel: ZERO-002-RTX GKI"
             echo "Kernel release: $KERNEL_RELEASE"
             echo "Build date (UTC): $BUILD_TIMESTAMP"
+            echo "Clang: ${CLANG_VERSION:-unknown}"
+            echo "Linker: ${LLD_VERSION:-unknown}"
             echo "Source branch: $GITHUB_REF_NAME"
             echo "Source commit: $GITHUB_SHA"
           } > release/build-info.txt
@@ -177,6 +242,8 @@ jobs:
 
             - Kernel release: `${{ steps.compile.outputs.kernel_release }}`
             - Build date (UTC): `${{ steps.compile.outputs.build_timestamp }}`
+            - Clang: `${{ env.CLANG_VERSION }}`
+            - Linker: `${{ env.LLD_VERSION }}`
             - Source branch: `${{ github.ref_name }}`
             - Source commit: `${{ github.sha }}`
 
