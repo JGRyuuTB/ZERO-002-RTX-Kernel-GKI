@@ -252,3 +252,60 @@ jobs:
             ${{ steps.package.outputs.package }}
             ${{ steps.package.outputs.package }}.sha256
           fail_on_unmatched_files: true
+
+  notify:
+    name: "📣 Telegram notification"
+    needs: [build]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: "Send build result to Telegram"
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BRANCH: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          CLANG: ${{ inputs.clang }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          UNAME_SUFFIX: ${{ inputs.uname_suffix }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${BOT_TOKEN:-}" || -z "${CHAT_ID:-}" ]]; then
+            echo "::warning::Missing TELEGRAM_TOKEN or TELEGRAM_CHAT_ID repository secrets; Telegram notification skipped."
+            exit 0
+          fi
+
+          python3 - <<'PY'
+          import json, os
+          result = os.environ.get("BUILD_RESULT", "unknown")
+          status = {
+              "success": ("✅", "GKI build completed successfully"),
+              "failure": ("❌", "GKI build failed"),
+              "cancelled": ("⚠️", "GKI build was cancelled"),
+              "skipped": ("⚠️", "GKI build was skipped"),
+          }.get(result, ("⚠️", f"GKI build result: {result}"))
+          lines = [
+              f"{status[0]} <b>{status[1]}</b>",
+              "",
+              f"🌿 <b>Branch:</b> {os.environ.get('BRANCH', '?')}",
+              f"🔢 <b>Revision:</b> {os.environ.get('BUILD_NUMBER', '?')}",
+              f"🧰 <b>Clang:</b> {os.environ.get('CLANG', '?')}",
+              f"🏷️ <b>Kernel suffix:</b> {os.environ.get('UNAME_SUFFIX', '?')}",
+              f"📝 <b>Commit:</b> <code>{os.environ.get('COMMIT', '?')[:12]}</code>",
+              f'🔎 <a href="{os.environ.get("RUN_URL", "")}">Open GitHub Actions run</a>',
+          ]
+          json.dump({
+              "chat_id": os.environ["CHAT_ID"],
+              "text": "\n".join(lines),
+              "parse_mode": "HTML",
+              "link_preview_options": {"is_disabled": True},
+          }, open("telegram-message.json", "w"), ensure_ascii=False)
+          PY
+
+          RESPONSE="$(curl --fail --silent --show-error --retry 2 \
+            -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+            -H 'Content-Type: application/json' \
+            --data-binary @telegram-message.json)"
+          echo "$RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("ok") else 1)'
