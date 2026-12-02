@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       uname_suffix:
-        description: "Suffix appended to uname -r (example: -Android13-ゼロツー002-RTX)"
+        description: "Suffix appended to uname -r (example: -Android17-ゼロツー002-RTX)"
         required: true
-        default: "-Android13-ゼロツー002-RTX"
+        default: "-Android17-ゼロツー002-RTX"
         type: string
       build_number:
         description: "Build number shown in uname -v"
